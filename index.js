@@ -1,4 +1,4 @@
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, downloadContentFromMessage, jidNormalizedUser } = require('@whiskeysockets/baileys')
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, downloadContentFromMessage, jidNormalizedUser } = require('@whiskeysockets/baileys')
 const fs = require('fs-extra')
 const pino = require('pino')
 const axios = require('axios')
@@ -33,7 +33,7 @@ if(process.env.SESSION_ID){
 }
 
 let s = {...config}
-if(process.env.OWNER_NUMBER) s.ownerNumber = process.env.OWNER_NUMBER
+if(process.env.OWNER_NUMBER) s.ownerNumber = process.env.OWNER_NUMBER.replace(/[^0-9]/g,'')
 if(process.env.PREFIX) s.prefix = process.env.PREFIX
 if(process.env.BOT_NAME) s.botName = process.env.BOT_NAME
 try{ if(fs.existsSync('./settings.json')) s = {...s, ...JSON.parse(fs.readFileSync('./settings.json'))} }catch{}
@@ -63,14 +63,15 @@ let isRestarting = false
 async function start(){
   if(isRestarting) return
   const { state, saveCreds } = await useMultiFileAuthState('./session')
-  // ===== FIX: Version Fixed - fetchLatestBaileysVersion අයින් කලා =====
-  const version = [2, 3000, 1027934700]
+  // ===== FINAL FIX: Version Fetch + Fallback =====
+  let version
+  try{ const v = await fetchLatestBaileysVersion(); version = v.version; console.log('WA Version:', version) }catch(e){ version = [2, 3000, 1015901307]; console.log('Using Fallback Version') }
   const sock = makeWASocket({ version, logger: pino({level:'silent'}), auth: state, printQRInTerminal:false, browser:["AKUMA MD MINI","Chrome","1.0"], syncFullHistory:false, markOnlineOnConnect:true, getMessage: async()=> undefined })
   sock.ev.on('creds.update', saveCreds)
   let pairStopped = false
   sock.ev.on('connection.update', (u)=>{ if(u.connection==='open') pairStopped = true })
 
-  // ===== PAIR CODE - FIXED V3: 2 MIN, 20 tries, 8s wait =====
+  // ===== PAIR CODE - FINAL =====
   if(!sock.authState.creds.registered){
     let pairTries = 0
     const pairLoop = async()=>{
@@ -82,10 +83,7 @@ async function start(){
           console.log("\n\n================ PAIR CODE ================\n🔑 PAIR CODE: "+code+"\n⏰ VALID FOR 2 MINUTES\n============================================\n")
           pairTries++
           for(let i=0;i<120;i++){ if(pairStopped) break; await new Promise(r=> setTimeout(r, 1000)) }
-        }catch(e){
-          console.log('Pair Retry in 5s... '+e.message)
-          await new Promise(r=> setTimeout(r, 5000))
-        }
+        }catch(e){ console.log('Pair Retry in 5s... '+e.message); await new Promise(r=> setTimeout(r, 5000)) }
       }
     }
     pairLoop()
@@ -113,15 +111,8 @@ async function start(){
       const status = lastDisconnect?.error?.output?.statusCode
       console.log('Connection Closed! Code: '+status)
       if(status === DisconnectReason.loggedOut){ console.log('Logged Out!'); fs.removeSync('./session'); return }
-      // FIX: Pair වෙමින් තියෙනකොට Restart කරන්න එපා - ඒක තමයි Connection Closed Loop එක!
-      if(!sock.authState.creds.registered){
-        console.log('Not registered yet - Waiting, NOT restarting socket...')
-        return
-      }
-      if(!isRestarting){
-        isRestarting = true
-        setTimeout(()=>{ isRestarting = false; start() }, 5000)
-      }
+      if(!sock.authState.creds.registered){ console.log('Not registered yet - Waiting, NOT restarting...'); return }
+      if(!isRestarting){ isRestarting = true; setTimeout(()=>{ isRestarting = false; start() }, 5000) }
     }
   })
 
@@ -310,7 +301,7 @@ async function start(){
       if(cmd==='setimg'){
         const img = m.message.imageMessage || quoted?.imageMessage
         if(!img) return reply('Photo එකක් Tag කරලා .setimg ගහන්න!')
-        const buf = await dlMsg(img,'image'); fs.writeFileSync('./bot.jpg', buf); return reply('Bot Image Changed! ✅\n> GitHub එකේ bot.jpg එකත් Update කරන්න!')
+        const buf = await dlMsg(img,'image'); fs.writeFileSync('./bot.jpg', buf); return reply('Bot Image Changed! ✅')
       }
       if(cmd==='group') return sendListSafe('GROUP MENU', 'Group Commands', [
         {title:'👥 Tag All', id:'tagall', desc:'All Members Mention'},
@@ -326,8 +317,8 @@ async function start(){
       if(cmd==='demote_info') return reply(`*DEMOTE*\n\nAdmin කෙනෙක් Mention කරලා ${s.prefix}demote ගහන්න!`)
       if(cmd==='tagall' && isGroup){ const meta=await sock.groupMetadata(from); let t=`*TAG ALL - ${meta.subject}*\n\n`; let men=[]; for(const p of meta.participants){ t+=`@${p.id.split('@')[0]}\n`; men.push(p.id)}; await sock.sendMessage(from,{text: black(t), mentions:men},{quoted:m}); return }
       if(cmd==='hidetag' && isGroup){ const meta=await sock.groupMetadata(from); await sock.sendMessage(from,{text: black(q||'Hi'), mentions:meta.participants.map(p=>p.id)},{quoted:m}); return }
-      if(cmd==='mute' && isGroup){ try{ await sock.groupSettingUpdate(from,'announcement'); return reply('Group Muted 🔒\n> Only Admins Can Send!') }catch{ return reply('Bot Admin නෙවෙයි! Bot ව Admin කරන්න!') } }
-      if(cmd==='unmute' && isGroup){ try{ await sock.groupSettingUpdate(from,'not_announcement'); return reply('Group Unmuted 🔓\n> Everyone Can Send!') }catch{ return reply('Bot Admin නෙවෙයි!') } }
+      if(cmd==='mute' && isGroup){ try{ await sock.groupSettingUpdate(from,'announcement'); return reply('Group Muted 🔒') }catch{ return reply('Bot Admin නෙවෙයි!') } }
+      if(cmd==='unmute' && isGroup){ try{ await sock.groupSettingUpdate(from,'not_announcement'); return reply('Group Unmuted 🔓') }catch{ return reply('Bot Admin නෙවෙයි!') } }
       if(cmd==='promote' && isGroup){ const t=qmsg?.mentionedJid?.[0]; if(!t) return reply('Mention කරන්න!'); try{ await sock.groupParticipantsUpdate(from,[t],'promote'); return reply('Promoted to Admin ✅') }catch{ return reply('Bot Admin නෙවෙයි!') } }
       if(cmd==='demote' && isGroup){ const t=qmsg?.mentionedJid?.[0]; if(!t) return reply('Mention කරන්න!'); try{ await sock.groupParticipantsUpdate(from,[t],'demote'); return reply('Demoted ✅') }catch{ return reply('Bot Admin නෙවෙයි!') } }
       if(cmd==='invite' && isGroup){ try{ const code=await sock.groupInviteCode(from); return reply(`*GROUP INVITE LINK*\n\nhttps://chat.whatsapp.com/${code}`) }catch{ return reply('Invite ගන්න බෑ! Bot Admin නෙවෙයි!') } }
@@ -339,8 +330,8 @@ async function start(){
         {title:'📸 Instagram', id:'insta_info', desc:'Insta Video Download'},
         {title:'📱 APK', id:'apk_info', desc:'APK Download - Document'},
       ])
-      if(cmd==='song_info') return reply(`*SONG DOWNLOAD*\n\nEx: ${s.prefix}song Sithum Pem\n\nSelect Type:\n> MP3 / Document / Voice`)
-      if(cmd==='video_info') return reply(`*VIDEO DOWNLOAD*\n\nEx: ${s.prefix}video Sithum Pem\n\nSelect Type:\n> MP4 360p / 720p / MP3`)
+      if(cmd==='song_info') return reply(`*SONG DOWNLOAD*\n\nEx: ${s.prefix}song Sithum Pem`)
+      if(cmd==='video_info') return reply(`*VIDEO DOWNLOAD*\n\nEx: ${s.prefix}video Sithum Pem`)
       if(cmd==='tt_info') return reply(`*TIKTOK DOWNLOAD*\n\nEx: ${s.prefix}tt <link>`)
       if(cmd==='fb_info') return reply(`*FB DOWNLOAD*\n\nEx: ${s.prefix}fb <link>`)
       if(cmd==='insta_info') return reply(`*INSTA DOWNLOAD*\n\nEx: ${s.prefix}insta <link>`)
