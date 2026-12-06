@@ -1,132 +1,108 @@
-// AKUMA MD - Koyeb Ready Base - YT Song / Video + Alive / Ping
-import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } from '@whiskeysockets/baileys'
-import fs from 'fs-extra'
-import pino from 'pino'
-import express from 'express'
-import axios from 'axios'
-import ytSearch from 'yt-search'
+// AKUMA-MD - FadeHost Ready
+const express = require('express');
+const pino = require('pino');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
+const fs = require('fs');
+const path = require('path');
 
-const OWNER = "94717823266"
-let latestCode = ''
-let status = 'starting...'
-let sock = null
+// --- 1. FADEHOST WEB SERVER ---
+const app = express();
+const PORT = process.env.PORT || 3000;
 
-// ===== KOYEB WEB SERVER - මේක නැත්තම් Koyeb Fail වෙනවා! =====
-const app = express()
-const PORT = process.env.PORT || 3000
+app.get('/', (req, res) => {
+  res.send(`<h1>🔥 AKUMA-MD is Online!</h1><p>Bot Status: Running</p><p>Time: ${new Date().toLocaleString('en-LK', {timeZone: 'Asia/Colombo'})}</p>`);
+});
+app.get('/health', (req, res) => res.send('OK'));
+app.get('/pair', (req, res) => {
+  res.send(`<h1>Pair Code: ${global.pairCode || 'Generating... Wait 10s & Refresh'}</h1>`);
+});
 
-app.get('/', (req,res)=> res.send('AKUMA MD ONLINE ✅ - Koyeb Ready!'))
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`[SERVER] Running on PORT ${PORT}`);
+});
 
-app.get('/pair', (req,res)=> res.send(`<html><body style="text-align:center;padding:40px;font-family:sans-serif;background:#111;color:white">
-<h2>🔑 AKUMA PAIR CODE</h2>
-<h1 style="font-size:55px;color:#25D366;letter-spacing:5px">${latestCode || '⏳ ඉන්න...'}</h1>
-<p>Status: ${status}</p>
-<a href="/pair/new" style="display:inline-block;background:#25D366;color:white;padding:15px 30px;font-size:20px;text-decoration:none;border-radius:10px;margin-top:20px">🔄 අලුත් Code එකක් ගන්න!</a>
-<p style="margin-top:20px">WhatsApp > Linked Devices > Link with phone number</p>
-</body></html>`))
+// --- 2. BOT CONFIG ---
+const OWNER_NUMBER = process.env.OWNER_NUMBER || '947XXXXXXXX';
+const BOT_NAME = 'AKUMA-MD';
+const PREFIX = '.';
+const PAIRING_NUMBER = process.env.PAIRING_NUMBER || '947XXXXXXXX'; // Pair කරන්න ඕනේ Number එක, + නැතුව
 
-app.get('/pair/new', async (req,res)=>{
-  latestCode = ''
-  status = 'Code එක හදනවා...'
-  await start(true)
-  res.redirect('/pair')
-})
+// FadeHost එකේ /data එකේ විතරයි Files මැකෙන්නේ නැත්තේ!
+const AUTH_DIR = process.env.AUTH_DIR || '/data/auth';
+if (!fs.existsSync(AUTH_DIR)) fs.mkdirSync(AUTH_DIR, { recursive: true });
 
-app.listen(PORT, ()=> console.log('Web on ' + PORT))
+global.pairCode = null;
 
-// ===== BOT START =====
-async function start(forceNew=false){
-  try{ if(forceNew && sock){ try{ sock.end() }catch{} sock = null } }catch{}
-  const { state, saveCreds } = await useMultiFileAuthState('./session')
-  const { version } = await fetchLatestBaileysVersion()
-  sock = makeWASocket({
-    version, logger: pino({level:'silent'}), auth: state,
-    printQRInTerminal: false, browser: ["Ubuntu","Chrome","20.0.04"],
-    syncFullHistory: false, markOnlineOnConnect: false,
-    connectTimeoutMs: 60000, keepAliveIntervalMs: 20000
-  })
-  sock.ev.on('creds.update', saveCreds)
+async function startBot() {
+  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  const { version } = await fetchLatestBaileysVersion();
 
-  if(!state.creds.registered){
-    setTimeout(async ()=>{
-      if(latestCode) return
-      try{
-        const code = await sock.requestPairingCode(OWNER)
-        latestCode = code
-        status = 'pair-ready'
-        console.log('🔑 PAIR CODE:', code)
-      }catch(e){ status = 'Fail - ' + e.message; console.log('Pair Fail:', e.message) }
-    }, 3000)
+  const sock = makeWASocket({
+    version,
+    logger: pino({ level: 'silent' }),
+    printQRInTerminal: false,
+    auth: state,
+    browser: ['AKUMA-MD', 'Chrome', '1.0.0'],
+    syncFullHistory: false,
+  });
+
+  sock.ev.on('creds.update', saveCreds);
+
+  // --- PAIRING CODE ---
+  if (!sock.authState.creds.registered) {
+    setTimeout(async () => {
+      try {
+        const code = await sock.requestPairingCode(PAIRING_NUMBER);
+        global.pairCode = code;
+        console.log(`\n================================`);
+        console.log(`🔑 PAIR CODE: ${code}`);
+        console.log(`WhatsApp > Linked Devices > Link with phone number`);
+        console.log(`Link: http://localhost:${PORT}/pair`);
+        console.log(`================================\n`);
+      } catch (e) { console.log('Pair Error:', e.message); }
+    }, 3000);
   }
 
-  sock.ev.on('connection.update', async (u)=>{
-    const { connection, lastDisconnect } = u
-    console.log('Connection:', connection)
-    if(connection === 'open'){
-      status = 'connected'
-      latestCode = ''
-      console.log('✅ CONNECTED!')
-      await sock.sendMessage(sock.user.id, { text: '✅ *AKUMA MD CONNECTED!*\n\nKoyeb Ready Base ✅\n\n.menu - Menu බලන්න' }).catch(()=>{})
+  // --- CONNECTION ---
+  sock.ev.on('connection.update', (update) => {
+    const { connection, lastDisconnect } = update;
+    if (connection === 'close') {
+      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+      console.log('Connection closed, reconnecting:', shouldReconnect);
+      if (shouldReconnect) startBot();
+    } else if (connection === 'open') {
+      console.log(`✅ ${BOT_NAME} Connected!`);
+      global.pairCode = 'CONNECTED ✅';
     }
-    if(connection === 'close'){
-      const code = lastDisconnect?.error?.output?.statusCode
-      if(code === DisconnectReason.loggedOut){ fs.removeSync('./session'); status = 'Logged Out'; }
-      else if(!state.creds.registered){ status = 'Code Expired - Button එක ආයේ ඔබන්න!'; latestCode = '' }
-      else setTimeout(()=> start(true), 5000)
-    }
-  })
+  });
 
-  sock.ev.on('messages.upsert', async ({messages})=>{
-    const m = messages[0]
-    if(!m.message || m.key.fromMe) return
-    const jid = m.key.remoteJid
-    const text = m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || ''
-    if(!text.startsWith('.')) return
-    const cmd = text.trim().split(' ')[0].toLowerCase()
-    const query = text.trim().slice(cmd.length).trim()
+  // --- MESSAGES / COMMANDS ---
+  sock.ev.on('messages.upsert', async ({ messages }) => {
+    const msg = messages[0];
+    if (!msg.message || msg.key.fromMe) return;
+    const from = msg.key.remoteJid;
+    const body = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
+    if (!body.startsWith(PREFIX)) return;
 
-    // ===== GENERAL MENU =====
-    if(cmd === '.ping'){
-      const startT = Date.now()
-      await sock.sendMessage(jid, { text: '🏓 Pong!' })
-      await sock.sendMessage(jid, { text: `🏓 *PONG!*\n\n⚡ Speed: ${Date.now()-startT}ms\n🤖 AKUMA MD Online ✅` })
-    }
-    if(cmd === '.alive'){
-      await sock.sendMessage(jid, { text: `🤖 *AKUMA MD ALIVE!* ✅\n\n✨ Bot Online!\n⚡ Koyeb Hosting\n👑 Owner: wa.me/${OWNER}\n\nType .menu` })
-    }
-    if(cmd === '.menu'){
-      await sock.sendMessage(jid, { text: `🤖 *AKUMA MD - MENU*\n\n📥 *DOWNLOAD MENU*\n.song <නම> - YT Song Download\n.video <නම> - YT Video Download\n\n⚙️ *GENERAL MENU*\n.alive - Bot Alive ද?\n.ping - Speed\n\n👑 Owner: wa.me/${OWNER}` })
-    }
+    const args = body.slice(PREFIX.length).trim().split(/ +/);
+    const cmd = args.shift().toLowerCase();
+    const reply = (text) => sock.sendMessage(from, { text }, { quoted: msg });
 
-    // ===== DOWNLOAD MENU =====
-    if(cmd === '.song'){
-      if(!query) return sock.sendMessage(jid, { text: '❌ නමක් දෙන්න!\nEx: .song Hanthanata' })
-      try{
-        await sock.sendMessage(jid, { text: `🎵 *Searching...* ${query}` })
-        const search = await ytSearch(query)
-        const video = search.videos[0]
-        if(!video) return sock.sendMessage(jid, { text: '❌ හම්බුනේ නෑ!' })
-        const api = await axios.get(`https://api.davidcyriltech.my.id/download/ytmp3?url=${encodeURIComponent(video.url)}`)
-        const dl = api.data?.result?.downloadUrl || api.data?.result?.dl
-        if(!dl) return sock.sendMessage(jid, { text: '❌ Download Fail! ආයේ Try කරන්න!' })
-        await sock.sendMessage(jid, { audio: { url: dl }, mimetype: 'audio/mpeg', fileName: `${video.title}.mp3` })
-        await sock.sendMessage(jid, { text: `✅ *${video.title}*\n🎤 ${video.author.name}\n⏱️ ${video.timestamp}` })
-      }catch(e){ await sock.sendMessage(jid, { text: '❌ Song Download Fail! ආයේ Try කරන්න!' }) }
-    }
+    console.log(`[CMD] ${cmd} from ${from}`);
 
-    if(cmd === '.video'){
-      if(!query) return sock.sendMessage(jid, { text: '❌ නමක් දෙන්න!\nEx: .video Hanthanata' })
-      try{
-        await sock.sendMessage(jid, { text: `🎬 *Searching...* ${query}` })
-        const search = await ytSearch(query)
-        const video = search.videos[0]
-        if(!video) return sock.sendMessage(jid, { text: '❌ හම්බුනේ නෑ!' })
-        const api = await axios.get(`https://api.davidcyriltech.my.id/download/ytmp4?url=${encodeURIComponent(video.url)}`)
-        const dl = api.data?.result?.downloadUrl || api.data?.result?.dl
-        if(!dl) return sock.sendMessage(jid, { text: '❌ Download Fail! ආයේ Try කරන්න!' })
-        await sock.sendMessage(jid, { video: { url: dl }, mimetype: 'video/mp4', caption: `✅ *${video.title}*` })
-      }catch(e){ await sock.sendMessage(jid, { text: '❌ Video Download Fail! ආයේ Try කරන්න!' }) }
+    if (cmd === 'ping') {
+      reply(`🏓 *Pong!*\n\n⚡ Speed: Fast\n🤖 Bot: ${BOT_NAME}\n✅ Status: Online on FadeHost`);
     }
-  })
+    else if (cmd === 'menu' || cmd === 'help') {
+      reply(`🔥 *${BOT_NAME} MENU* 🔥\n\n╭─『 INFO 』\n│ • .ping - Speed Check\n│ • .menu - This Menu\n│ • .owner - Owner Info\n╰───────────────\n\n> Powered by FadeHost`);
+    }
+    else if (cmd === 'owner') {
+      reply(`👑 *Owner:* wa.me/${OWNER_NUMBER}`);
+    }
+    else if (cmd === 'alive') {
+      reply(`🔥 *AKUMA-MD IS ALIVE!*\n\n✅ Running 24/7 on FadeHost\n🌍 Region: Singapore`);
+    }
+  });
 }
-start()
+
+startBot();
