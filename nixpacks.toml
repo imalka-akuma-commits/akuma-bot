@@ -1,0 +1,6 @@
+[phases.setup]
+nixPkgs = ["nodejs_20", "ffmpeg", "git", "python3", "vips"]
+[phases.install]
+cmds = ["npm install"]
+[start]
+cmd = "node index.js"
