@@ -1,0 +1,20 @@
+{
+  "name": "akuma-md-mini",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "6.6.0",
+    "axios": "latest",
+    "fs-extra": "latest",
+    "pino": "latest",
+    "yt-search": "latest",
+    "ytdl-core": "latest",
+    "cheerio": "latest",
+    "node-fetch": "latest",
+    "qrcode-terminal": "latest",
+    "fluent-ffmpeg": "latest",
+    "@ffmpeg-installer/ffmpeg": "latest"
+  }
+}
