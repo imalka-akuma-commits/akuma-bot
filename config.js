@@ -1,4 +1,4 @@
-module.exports = {
+export default {
   botName: "AKUMA",
   ownerNumber: "94717823266",
   prefix: ".",
