@@ -1,0 +1,10 @@
+{
+  "name": "akuma-md-mini",
+  "main": "index.js",
+  "scripts": { "start": "node index.js" },
+  "dependencies": {
+    "@whiskeysockets/baileys": "latest",
+    "fs-extra": "latest",
+    "pino": "latest"
+  }
+}
