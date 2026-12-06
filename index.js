@@ -1,4 +1,5 @@
-import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestWaWebVersion, fetchLatestBaileysVersion, downloadContentFromMessage, jidNormalizedUser } from '@whiskeysockets/baileys'
+// ===== FIX 1: v7 Correct Import - default: makeWASocket =====
+import { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestWaWebVersion, fetchLatestBaileysVersion, downloadContentFromMessage, jidNormalizedUser } from '@whiskeysockets/baileys'
 import fs from 'fs-extra'
 import pino from 'pino'
 import axios from 'axios'
@@ -10,12 +11,24 @@ import ffmpeg from 'fluent-ffmpeg'
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg'
 ffmpeg.setFfmpegPath(ffmpegInstaller.path)
 import { Sticker, StickerTypes } from 'wa-sticker-formatter'
-
-// ===== RAILWAY WEB SERVER =====
 import express from 'express'
+
+// ===== FIX 6: Crash Guard - Bot එක Crash වෙන්න දෙන්න එපා! =====
+process.on('uncaughtException', (e)=> console.log('Uncaught (ignored):', e.message))
+process.on('unhandledRejection', (e)=> console.log('Unhandled (ignored):', e?.message || e))
+
+// ===== SUPPORT: Latest Pair Code - Web එකෙන් බලන්න! =====
+let latestPairCode = ''
+let botStatus = 'starting'
+let lastError = ''
+
+// ===== RAILWAY WEB SERVER + SUPPORT PAGES =====
 const app = express()
-app.get('/', (req,res)=> res.send('AKUMA MD MINI BOT IS ONLINE ✅'))
-app.get('/health', (req,res)=> res.json({status:'online', bot:'AKUMA', version:'v7'}))
+app.get('/', (req,res)=> res.send('AKUMA MD MINI BOT IS ONLINE ✅<br><br><a href="/pair">🔑 Pair Code බලන්න - Click Here</a><br><a href="/status">📊 Status බලන්න</a>'))
+// NEW: /pair - 1 Phone එකෙන් Code එක බලන්න ලේසියි! Railway URL + /pair Open කරන්න!
+app.get('/pair', (req,res)=> res.send(`<html><head><meta http-equiv="refresh" content="5"><style>body{font-family:sans-serif;text-align:center;padding:40px}h1{font-size:50px;letter-spacing:5px;color:#25D366}code{background:#eee;padding:10px}</style></head><body><h2>🔑 AKUMA PAIR CODE</h2>${latestPairCode ? `<h1>${latestPairCode}</h1><p>⏰ Auto Refresh 5s - අලුත්ම Code එක මේක!</p><p>WhatsApp > Linked Devices > Link with phone number > මේ Code එක ගහන්න!</p>` : `<h3>⏳ Code එක එනකල් ඉන්න... 10s ඉන්න!</h3><p>Status: ${botStatus}</p>`}<p><a href="/status">Status</a></p></body></html>`))
+app.get('/status', (req,res)=> res.json({status: botStatus, pairCode: latestPairCode ? 'ready' : 'waiting', error: lastError, version: 'v7-fixed', time: new Date().toISOString()}))
+app.get('/health', (req,res)=> res.json({status:'online', bot:'AKUMA', version:'v7-fixed'}))
 app.listen(process.env.PORT || 3000, ()=> console.log('🌐 Web on ' + (process.env.PORT || 3000)))
 
 // ===== SESSION FROM ENV =====
@@ -62,10 +75,14 @@ function black(text){ return `⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛\n\n${text}\n\n⬛�
 let generation = 0
 let isRestarting = false
 async function start(){
+  // ===== FIX 5: Restart Flag Reset =====
+  isRestarting = false
   const myGen = ++generation
+  botStatus = 'connecting'
+  try{
   const { state, saveCreds } = await useMultiFileAuthState('./session')
 
-  // ===== v7 405 FIX: fetchLatestWaWebVersion FIRST + isLatest Check! =====
+  // ===== v7 405 FIX =====
   let version
   let lastGood = [2, 3000, 1056109635]
   for(const fetchIt of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]){
@@ -78,23 +95,35 @@ async function start(){
   if(!version) version = lastGood
   console.log('Using WA Version:', version)
 
-  const sock = makeWASocket({ version, logger: pino({level:'silent'}), auth: state, printQRInTerminal:false, browser:["AKUMA MD MINI","Chrome","1.0"], syncFullHistory:false, markOnlineOnConnect:false, getMessage: async()=> undefined })
+  // ===== FIX 3: v7 Valid Options Only =====
+  const sock = makeWASocket({ version, logger: pino({level:'silent'}), auth: state, printQRInTerminal:false, browser:["AKUMA MD MINI","Chrome","1.0"], syncFullHistory:false, markOnlineOnConnect:false, getMessage: async()=> undefined, connectTimeoutMs: 60000, keepAliveIntervalMs: 10000 })
   sock.ev.on('creds.update', saveCreds)
 
-  // ===== v7 PAIR CODE FIX: 1 Socket = 1 Code, connecting එකේදි විතරයි! =====
-  let pairRequested = false
-  if(!sock.authState.creds.registered){
-    sock.ev.on('connection.update', async(u)=>{
-      if(myGen !== generation) return
-      if(u.connection === 'connecting' && !pairRequested && !sock.authState.creds.registered){
-        pairRequested = true
-        await new Promise(r=> setTimeout(r, 2000))
+  // ===== FIX 2 + 4: Pair Loop - state.creds + Proper Stop =====
+  // FIX 2: sock.authState -> state.creds
+  if(!state.creds.registered){
+    let pairLoopRunning = true
+    botStatus = 'waiting-pair-code'
+    const pairLoop = async()=>{
+      await new Promise(r=> setTimeout(r, 2000))
+      while(pairLoopRunning && myGen === generation && !state.creds.registered){
         try{
           const code = await sock.requestPairingCode(s.ownerNumber)
-          console.log("\n\n================ PAIR CODE ================\n🔑 PAIR CODE: "+code+"\n⏰ VALID 60 SEC - ඉක්මනට ගහන්න!\n============================================\n")
-        }catch(e){ console.log('Pair Fail: '+e.message); pairRequested = false }
+          latestPairCode = code
+          console.log("\n\n================ PAIR CODE ================\n🔑 PAIR CODE: "+code+"\n⏰ VALID 40 SEC - Web: /pair එකෙනුත් බලන්න පුළුවන්!\n============================================\n")
+          for(let i=0;i<40;i++){ if(!pairLoopRunning || myGen !== generation || state.creds.registered) break; await new Promise(r=> setTimeout(r, 1000)) }
+        }catch(e){
+          console.log('Pair Fail: '+e.message)
+          lastError = e.message
+          // FIX 4: Socket Close වුනොත් Loop එක නවත්තලා Restart එකට ඉඩ දෙන්න!
+          if(e.message.includes('closed') || e.message.includes('Connection')){ pairLoopRunning = false; break }
+          await new Promise(r=> setTimeout(r, 5000))
+        }
       }
-    })
+    }
+    pairLoop()
+    // FIX 4: open / close දෙකේදීම Loop එක නවත්තනවා!
+    sock.ev.on('connection.update', (u)=>{ if(u.connection==='open' || u.connection==='close'){ pairLoopRunning = false } })
   }
 
   sock.ev.on('connection.update', async(u)=>{
@@ -102,6 +131,8 @@ async function start(){
     const { connection, lastDisconnect } = u
     if(connection==='open'){
       console.log("✅ AKUMA CONNECTED! v7")
+      botStatus = 'connected'
+      latestPairCode = ''
       isRestarting = false
       const jid = jidNormalizedUser(sock.user.id)
       try{
@@ -118,13 +149,24 @@ async function start(){
     if(connection==='close'){
       const status = lastDisconnect?.error?.output?.statusCode
       console.log('Connection Closed! Code: '+status)
+      botStatus = 'closed-' + status
+      lastError = 'Closed: ' + status
+
+      // ===== PAIRING වෙද්දි Close වුනොත් - 2sන් Reconnect! =====
+      // FIX 2: sock.authState -> state.creds
+      if(!state.creds.registered){
+        console.log('Still Pairing - Reconnecting in 2s, NOT closing! Waiting for WhatsApp...')
+        if(!isRestarting){ isRestarting = true; setTimeout(()=>{ isRestarting = false; start() }, 2000) }
+        return
+      }
+
       if(status === DisconnectReason.loggedOut){ console.log('Logged Out!'); fs.removeSync('./session'); return }
       if(status === 405 || status === 428){
         console.log('405/428 = Version Rejected! Restart in 30s...')
         if(!isRestarting){ isRestarting = true; setTimeout(()=>{ isRestarting = false; start() }, 30000) }
         return
       }
-      if(!isRestarting){ isRestarting = true; setTimeout(()=>{ isRestarting = false; start() }, 10000) }
+      if(!isRestarting){ isRestarting = true; setTimeout(()=>{ isRestarting = false; start() }, 5000) }
     }
   })
 
@@ -628,5 +670,12 @@ async function start(){
       }catch(e){ console.log('Msg Error: '+e.message) }
     }
   })
+  }catch(e){
+    // ===== FIX 6: start() Crash වුනත් 5sන් ආයේ Try කරනවා! =====
+    console.log('Start Error:', e.message)
+    lastError = e.message
+    botStatus = 'error-retrying'
+    if(!isRestarting){ isRestarting = true; setTimeout(()=>{ isRestarting = false; start() }, 5000) }
+  }
 }
 start()
