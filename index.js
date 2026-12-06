@@ -1,69 +1,65 @@
-// AKUMA-MD - FadeHost Ready
 const express = require('express');
-const pino = require('pino');
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
+const pino = require('pino');
 const fs = require('fs');
-const path = require('path');
 
-// --- 1. FADEHOST WEB SERVER ---
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 8080;
 
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// --- FadeHost එකට ඕනේ Server එක ---
 app.get('/', (req, res) => {
-  res.send(`<h1>🔥 AKUMA-MD is Online!</h1><p>Bot Status: Running</p><p>Time: ${new Date().toLocaleString('en-LK', {timeZone: 'Asia/Colombo'})}</p>`);
-});
-app.get('/health', (req, res) => res.send('OK'));
-app.get('/pair', (req, res) => {
-  res.send(`<h1>Pair Code: ${global.pairCode || 'Generating... Wait 10s & Refresh'}</h1>`);
-});
-
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[SERVER] Running on PORT ${PORT}`);
+  res.send(`
+    <h1>🔥 AKUMA-MD is Online!</h1>
+    <p>Bot is Running on FadeHost</p>
+    <a href="/pair">Get Pair Code</a>
+  `);
 });
 
-// --- 2. BOT CONFIG ---
-const OWNER_NUMBER = process.env.OWNER_NUMBER || '947XXXXXXXX';
-const BOT_NAME = 'AKUMA-MD';
-const PREFIX = '.';
-const PAIRING_NUMBER = process.env.PAIRING_NUMBER || '947XXXXXXXX'; // Pair කරන්න ඕනේ Number එක, + නැතුව
+app.get('/pair', async (req, res) => {
+  res.send(`
+    <h2>Pair Code</h2>
+    <form method="POST" action="/pair">
+      <input name="number" placeholder="947XXXXXXXX" required />
+      <button type="submit">Get Code</button>
+    </form>
+  `);
+});
 
-// FadeHost එකේ /data එකේ විතරයි Files මැකෙන්නේ නැත්තේ!
-const AUTH_DIR = process.env.AUTH_DIR || '/data/auth';
-if (!fs.existsSync(AUTH_DIR)) fs.mkdirSync(AUTH_DIR, { recursive: true });
+app.post('/pair', async (req, res) => {
+  let num = req.body.number.replace(/[^0-9]/g, '');
+  try {
+    const { state, saveCreds } = await useMultiFileAuthState('./session');
+    const sock = makeWASocket({
+      logger: pino({ level: 'silent' }),
+      auth: state,
+      printQRInTerminal: false,
+      browser: ['AKUMA-MD', 'Chrome', '1.0.0']
+    });
+    sock.ev.on('creds.update', saveCreds);
+    let code = await sock.requestPairingCode(num);
+    res.send(`<h1>Your Pair Code: ${code}</h1><p>WhatsApp > Linked Devices > Link with phone number</p>`);
+  } catch (e) {
+    res.send(`Error: ${e.message}`);
+  }
+});
 
-global.pairCode = null;
-
+// --- WhatsApp Bot Start ---
 async function startBot() {
-  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  const { state, saveCreds } = await useMultiFileAuthState('./session');
   const { version } = await fetchLatestBaileysVersion();
-
   const sock = makeWASocket({
     version,
     logger: pino({ level: 'silent' }),
-    printQRInTerminal: false,
     auth: state,
-    browser: ['AKUMA-MD', 'Chrome', '1.0.0'],
-    syncFullHistory: false,
+    printQRInTerminal: true,
+    browser: ['AKUMA-MD', 'Chrome', '1.0.0']
   });
 
   sock.ev.on('creds.update', saveCreds);
 
-  // --- PAIRING CODE ---
-  if (!sock.authState.creds.registered) {
-    setTimeout(async () => {
-      try {
-        const code = await sock.requestPairingCode(PAIRING_NUMBER);
-        global.pairCode = code;
-        console.log(`\n================================`);
-        console.log(`🔑 PAIR CODE: ${code}`);
-        console.log(`WhatsApp > Linked Devices > Link with phone number`);
-        console.log(`Link: http://localhost:${PORT}/pair`);
-        console.log(`================================\n`);
-      } catch (e) { console.log('Pair Error:', e.message); }
-    }, 3000);
-  }
-
-  // --- CONNECTION ---
   sock.ev.on('connection.update', (update) => {
     const { connection, lastDisconnect } = update;
     if (connection === 'close') {
@@ -71,38 +67,28 @@ async function startBot() {
       console.log('Connection closed, reconnecting:', shouldReconnect);
       if (shouldReconnect) startBot();
     } else if (connection === 'open') {
-      console.log(`✅ ${BOT_NAME} Connected!`);
-      global.pairCode = 'CONNECTED ✅';
+      console.log('✅ AKUMA-MD Connected to WhatsApp!');
     }
   });
 
-  // --- MESSAGES / COMMANDS ---
   sock.ev.on('messages.upsert', async ({ messages }) => {
     const msg = messages[0];
     if (!msg.message || msg.key.fromMe) return;
+    const text = msg.message.conversation || msg.message.extendedTextMessage?.text || "";
     const from = msg.key.remoteJid;
-    const body = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
-    if (!body.startsWith(PREFIX)) return;
 
-    const args = body.slice(PREFIX.length).trim().split(/ +/);
-    const cmd = args.shift().toLowerCase();
-    const reply = (text) => sock.sendMessage(from, { text }, { quoted: msg });
-
-    console.log(`[CMD] ${cmd} from ${from}`);
-
-    if (cmd === 'ping') {
-      reply(`🏓 *Pong!*\n\n⚡ Speed: Fast\n🤖 Bot: ${BOT_NAME}\n✅ Status: Online on FadeHost`);
+    if (text.toLowerCase() === '.alive' || text.toLowerCase() === '.ping') {
+      await sock.sendMessage(from, { text: '🔥 *AKUMA-MD is Online!* 🔥\n\nBot Working Perfect!' });
     }
-    else if (cmd === 'menu' || cmd === 'help') {
-      reply(`🔥 *${BOT_NAME} MENU* 🔥\n\n╭─『 INFO 』\n│ • .ping - Speed Check\n│ • .menu - This Menu\n│ • .owner - Owner Info\n╰───────────────\n\n> Powered by FadeHost`);
-    }
-    else if (cmd === 'owner') {
-      reply(`👑 *Owner:* wa.me/${OWNER_NUMBER}`);
-    }
-    else if (cmd === 'alive') {
-      reply(`🔥 *AKUMA-MD IS ALIVE!*\n\n✅ Running 24/7 on FadeHost\n🌍 Region: Singapore`);
+    if (text.toLowerCase() === '.menu') {
+      await sock.sendMessage(from, { text: '🔥 *AKUMA-MD MENU* 🔥\n\n.alive - Check Bot\n.menu - Menu\n.ping - Ping' });
     }
   });
 }
 
 startBot();
+
+// --- වැදගත්ම Line එක! 0.0.0.0 ---
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`✅ Server Running on Port ${PORT}`);
+});
