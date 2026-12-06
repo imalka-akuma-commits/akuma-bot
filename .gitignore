@@ -1,6 +1,0 @@
-node_modules
-session
-settings.json
-SESSION_ID.txt
-.env
-tmp_*
