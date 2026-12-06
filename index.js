@@ -1,5 +1,5 @@
 // ===== FIX 1: v7 Correct Import - default: makeWASocket =====
-import { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestWaWebVersion, fetchLatestBaileysVersion, downloadContentFromMessage, jidNormalizedUser } from '@whiskeysockets/baileys'
+import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestWaWebVersion, fetchLatestBaileysVersion, downloadContentFromMessage, jidNormalizedUser } from '@whiskeysockets/baileys'
 import fs from 'fs-extra'
 import pino from 'pino'
 import axios from 'axios'
